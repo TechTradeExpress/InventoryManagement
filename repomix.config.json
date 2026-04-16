@@ -1,0 +1,25 @@
+{
+  "output": {
+    "filePath": "local/repomix-output.xml",
+    "style": "xml",
+    "removeComments": false,
+    "removeEmptyLines": false,
+    "showLineNumbers": true,
+    "copyToClipboard": false
+  },
+  "ignore": {
+    "useGitignore": true,
+    "useDefaultPatterns": true,
+    "customPatterns": [
+      "local/",
+      "infra/data/",
+      "infra/volumes/",
+      "apps/api/prisma/generated/",
+      "*.log",
+      "*.xml"
+    ]
+  },
+  "security": {
+    "enableSecurityCheck": true
+  }
+}

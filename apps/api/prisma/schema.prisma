@@ -1,0 +1,742 @@
+// =============================================================================
+// Inventory Management — Prisma Schema
+//
+// Domain modules and their table ownership:
+//   identity   → users, roles, permissions, user_roles, role_permissions,
+//                api_clients, api_client_roles, user_sessions
+//   catalog    → categories, brands, product_families, product_variants,
+//                attribute_definitions, attribute_options,
+//                product_family_attribute_values, product_variant_attribute_values
+//   inventory  → inventory_items, source_lots, intake_records,
+//                inventory_item_observed_attribute_values
+//   storage    → locations, location_assignments, lifecycle_status_definitions,
+//                sale_status_definitions, status_change_events, reservations, valuations
+//   processing → inspection_records, test_records, issue_records,
+//                service_action_records, disassembly_records, disassembly_outputs,
+//                composition_relations
+//   media      → media_assets, media_attachments
+//   audit      → audit_events
+// =============================================================================
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// =============================================================================
+// Identity Module
+// =============================================================================
+
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  passwordHash String   @map("password_hash")
+  name         String
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  userRoles   UserRole[]
+  apiClients  ApiClient[]
+  sessions    UserSession[]
+
+  @@map("users")
+}
+
+model Role {
+  id          String   @id @default(uuid())
+  name        String   @unique
+  description String?
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  userRoles       UserRole[]
+  rolePermissions RolePermission[]
+  apiClientRoles  ApiClientRole[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id          String  @id @default(uuid())
+  name        String  @unique
+  description String?
+  module      String  // e.g. "catalog", "inventory"
+  action      String  // e.g. "read", "create", "update", "delete"
+
+  rolePermissions RolePermission[]
+
+  @@map("permissions")
+}
+
+model UserRole {
+  userId     String   @map("user_id")
+  roleId     String   @map("role_id")
+  assignedAt DateTime @default(now()) @map("assigned_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([userId, roleId])
+  @@map("user_roles")
+}
+
+model RolePermission {
+  roleId       String @map("role_id")
+  permissionId String @map("permission_id")
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model ApiClient {
+  id         String    @id @default(uuid())
+  name       String
+  keyHash    String    @unique @map("key_hash")
+  userId     String?   @map("user_id")
+  isActive   Boolean   @default(true) @map("is_active")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  lastUsedAt DateTime? @map("last_used_at")
+
+  user           User?           @relation(fields: [userId], references: [id], onDelete: SetNull)
+  apiClientRoles ApiClientRole[]
+
+  @@map("api_clients")
+}
+
+model ApiClientRole {
+  apiClientId String   @map("api_client_id")
+  roleId      String   @map("role_id")
+  assignedAt  DateTime @default(now()) @map("assigned_at")
+
+  apiClient ApiClient @relation(fields: [apiClientId], references: [id], onDelete: Cascade)
+  role      Role      @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([apiClientId, roleId])
+  @@map("api_client_roles")
+}
+
+model UserSession {
+  id         String    @id @default(uuid())
+  userId     String    @map("user_id")
+  tokenHash  String    @unique @map("token_hash")
+  deviceInfo String?   @map("device_info")
+  ipAddress  String?   @map("ip_address")
+  expiresAt  DateTime  @map("expires_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  lastUsedAt DateTime? @map("last_used_at")
+  isRevoked  Boolean   @default(false) @map("is_revoked")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("user_sessions")
+}
+
+// =============================================================================
+// Catalog Module
+// =============================================================================
+
+model Category {
+  id        String   @id @default(uuid())
+  name      String
+  slug      String   @unique
+  parentId  String?  @map("parent_id")
+  sortOrder Int      @default(0) @map("sort_order")
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  parent               Category?            @relation("CategoryTree", fields: [parentId], references: [id])
+  children             Category[]           @relation("CategoryTree")
+  attributeDefinitions AttributeDefinition[]
+  productFamilies      ProductFamily[]
+  inventoryItems       InventoryItem[]
+
+  @@map("categories")
+}
+
+model Brand {
+  id        String   @id @default(uuid())
+  name      String
+  slug      String   @unique
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  productFamilies ProductFamily[]
+
+  @@map("brands")
+}
+
+model ProductFamily {
+  id          String   @id @default(uuid())
+  name        String
+  slug        String   @unique
+  categoryId  String   @map("category_id")
+  brandId     String   @map("brand_id")
+  description String?
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  category        Category                      @relation(fields: [categoryId], references: [id])
+  brand           Brand                         @relation(fields: [brandId], references: [id])
+  productVariants ProductVariant[]
+  inventoryItems  InventoryItem[]
+  attributeValues ProductFamilyAttributeValue[]
+
+  @@map("product_families")
+}
+
+model ProductVariant {
+  id              String   @id @default(uuid())
+  name            String
+  sku             String   @unique
+  productFamilyId String   @map("product_family_id")
+  isActive        Boolean  @default(true) @map("is_active")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  productFamily   ProductFamily                  @relation(fields: [productFamilyId], references: [id])
+  inventoryItems  InventoryItem[]
+  attributeValues ProductVariantAttributeValue[]
+
+  @@map("product_variants")
+}
+
+model AttributeDefinition {
+  id           String   @id @default(uuid())
+  categoryId   String   @map("category_id")
+  code         String
+  name         String
+  valueType    String   @map("value_type") // "string" | "integer" | "decimal" | "boolean" | "json" | "select"
+  unit         String?
+  isFilterable Boolean  @default(false) @map("is_filterable")
+  isRequired   Boolean  @default(false) @map("is_required")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  category       Category                      @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  options        AttributeOption[]
+  familyValues   ProductFamilyAttributeValue[]
+  variantValues  ProductVariantAttributeValue[]
+  observedValues InventoryItemObservedAttributeValue[]
+
+  @@unique([categoryId, code])
+  @@index([categoryId])
+  @@map("attribute_definitions")
+}
+
+model AttributeOption {
+  id                    String   @id @default(uuid())
+  attributeDefinitionId String   @map("attribute_definition_id")
+  value                 String
+  sortOrder             Int      @default(0) @map("sort_order")
+  isActive              Boolean  @default(true) @map("is_active")
+  createdAt             DateTime @default(now()) @map("created_at")
+
+  attributeDefinition AttributeDefinition @relation(fields: [attributeDefinitionId], references: [id], onDelete: Cascade)
+
+  @@map("attribute_options")
+}
+
+model ProductFamilyAttributeValue {
+  id                    String   @id @default(uuid())
+  productFamilyId       String   @map("product_family_id")
+  attributeDefinitionId String   @map("attribute_definition_id")
+  valueString           String?  @map("value_string")
+  valueInteger          Int?     @map("value_integer")
+  valueDecimal          Decimal? @map("value_decimal") @db.Decimal(14, 4)
+  valueBoolean          Boolean? @map("value_boolean")
+  valueJson             Json?    @map("value_json")
+  attributeOptionId     String?  @map("attribute_option_id")
+
+  productFamily       ProductFamily       @relation(fields: [productFamilyId], references: [id], onDelete: Cascade)
+  attributeDefinition AttributeDefinition @relation(fields: [attributeDefinitionId], references: [id], onDelete: Cascade)
+  attributeOption     AttributeOption?    @relation(fields: [attributeOptionId], references: [id], onDelete: SetNull)
+
+  @@unique([productFamilyId, attributeDefinitionId])
+  @@index([attributeOptionId])
+  @@map("product_family_attribute_values")
+}
+
+model ProductVariantAttributeValue {
+  id                    String   @id @default(uuid())
+  productVariantId      String   @map("product_variant_id")
+  attributeDefinitionId String   @map("attribute_definition_id")
+  valueString           String?  @map("value_string")
+  valueInteger          Int?     @map("value_integer")
+  valueDecimal          Decimal? @map("value_decimal") @db.Decimal(14, 4)
+  valueBoolean          Boolean? @map("value_boolean")
+  valueJson             Json?    @map("value_json")
+  attributeOptionId     String?  @map("attribute_option_id")
+
+  productVariant      ProductVariant      @relation(fields: [productVariantId], references: [id], onDelete: Cascade)
+  attributeDefinition AttributeDefinition @relation(fields: [attributeDefinitionId], references: [id], onDelete: Cascade)
+  attributeOption     AttributeOption?    @relation(fields: [attributeOptionId], references: [id], onDelete: SetNull)
+
+  @@unique([productVariantId, attributeDefinitionId])
+  @@index([attributeOptionId])
+  @@map("product_variant_attribute_values")
+}
+
+// =============================================================================
+// Inventory Module
+// =============================================================================
+
+model InventoryItem {
+  id                       String   @id @default(uuid())
+  internalCode             String   @unique @map("internal_code")
+  itemType                 String   @default("unit") @map("item_type")
+  categoryId               String   @map("category_id")
+  productFamilyId          String?  @map("product_family_id")
+  productVariantId         String?  @map("product_variant_id")
+  displayName              String?  @map("display_name")
+  serialNumber             String?  @map("serial_number")
+  secondarySerialNumber    String?  @map("secondary_serial_number")
+  partNumberObserved       String?  @map("part_number_observed")
+  barcode                  String?
+  qrCode                   String?  @map("qr_code")
+  conditionVisual          String?  @map("condition_visual")
+  conditionTechnical       String?  @map("condition_technical")
+  completenessStatus       String?  @map("completeness_status")
+  lifecycleStatusCode      String   @default("received") @map("lifecycle_status_code")
+  saleStatusCode           String   @default("not_for_sale") @map("sale_status_code")
+  ownershipStatus          String?  @map("ownership_status")
+  currentLocationId        String?  @map("current_location_id")
+  sourceLotId              String?  @map("source_lot_id")
+  acquisitionCostAllocated Decimal? @map("acquisition_cost_allocated") @db.Decimal(10, 2)
+  currency                 String   @default("PLN")
+  isActive                 Boolean  @default(true) @map("is_active")
+  isDeletedSoft            Boolean  @default(false) @map("is_deleted_soft")
+  createdAt                DateTime @default(now()) @map("created_at")
+  updatedAt                DateTime @updatedAt @map("updated_at")
+  createdByActorType       String?  @map("created_by_actor_type")
+  createdByActorId         String?  @map("created_by_actor_id")
+  updatedByActorType       String?  @map("updated_by_actor_type")
+  updatedByActorId         String?  @map("updated_by_actor_id")
+
+  category        Category        @relation(fields: [categoryId], references: [id])
+  productFamily   ProductFamily?  @relation(fields: [productFamilyId], references: [id])
+  productVariant  ProductVariant? @relation(fields: [productVariantId], references: [id])
+  currentLocation Location?       @relation(fields: [currentLocationId], references: [id])
+  sourceLot       SourceLot?      @relation(fields: [sourceLotId], references: [id])
+
+  intakeRecord         IntakeRecord?
+  locationAssignments  LocationAssignment[]
+  statusChangeEvents   StatusChangeEvent[]
+  reservations         Reservation[]
+  valuations           Valuation[]
+  observedAttributes   InventoryItemObservedAttributeValue[]
+  inspectionRecords    InspectionRecord[]
+  testRecords          TestRecord[]
+  issueRecords         IssueRecord[]
+  serviceActionRecords ServiceActionRecord[]
+  disassemblyRecords   DisassemblyRecord[]   @relation("DisassemblySource")
+  disassemblyOutputs   DisassemblyOutput[]   @relation("DisassemblyProduct")
+  compositionsAsParent CompositionRelation[] @relation("CompositionParent")
+  compositionsAsChild  CompositionRelation[] @relation("CompositionChild")
+
+  @@index([lifecycleStatusCode])
+  @@index([saleStatusCode])
+  @@index([categoryId])
+  @@index([currentLocationId])
+  @@map("inventory_items")
+}
+
+model SourceLot {
+  id                 String    @id @default(uuid())
+  sourceType         String    @map("source_type") // "purchase" | "donation" | "dismantling" | "return" | "trade_in"
+  referenceNumber    String?   @map("reference_number")
+  supplierName       String?   @map("supplier_name")
+  description        String?
+  acquisitionDate    DateTime  @map("acquisition_date")
+  totalCost          Decimal?  @map("total_cost") @db.Decimal(10, 2)
+  currency           String    @default("PLN")
+  notes              String?
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+  createdByActorType String?   @map("created_by_actor_type")
+  createdByActorId   String?   @map("created_by_actor_id")
+
+  inventoryItems InventoryItem[]
+  intakeRecords  IntakeRecord[]
+
+  @@map("source_lots")
+}
+
+model IntakeRecord {
+  id                 String   @id @default(uuid())
+  sourceLotId        String   @map("source_lot_id")
+  inventoryItemId    String   @unique @map("inventory_item_id")
+  intakeDate         DateTime @map("intake_date")
+  notes              String?
+  createdAt          DateTime @default(now()) @map("created_at")
+  createdByActorType String?  @map("created_by_actor_type")
+  createdByActorId   String?  @map("created_by_actor_id")
+
+  sourceLot     SourceLot     @relation(fields: [sourceLotId], references: [id])
+  inventoryItem InventoryItem @relation(fields: [inventoryItemId], references: [id], onDelete: Cascade)
+
+  @@map("intake_records")
+}
+
+model InventoryItemObservedAttributeValue {
+  id                    String   @id @default(uuid())
+  inventoryItemId       String   @map("inventory_item_id")
+  attributeDefinitionId String   @map("attribute_definition_id")
+  valueString           String?  @map("value_string")
+  valueInteger          Int?     @map("value_integer")
+  valueDecimal          Decimal? @map("value_decimal") @db.Decimal(14, 4)
+  valueBoolean          Boolean? @map("value_boolean")
+  valueJson             Json?    @map("value_json")
+  attributeOptionId     String?  @map("attribute_option_id")
+  observedAt            DateTime @map("observed_at")
+  observedByActorType   String?  @map("observed_by_actor_type")
+  observedByActorId     String?  @map("observed_by_actor_id")
+
+  inventoryItem       InventoryItem       @relation(fields: [inventoryItemId], references: [id], onDelete: Cascade)
+  attributeDefinition AttributeDefinition @relation(fields: [attributeDefinitionId], references: [id], onDelete: Cascade)
+  attributeOption     AttributeOption?    @relation(fields: [attributeOptionId], references: [id], onDelete: SetNull)
+
+  @@index([inventoryItemId])
+  @@index([attributeOptionId])
+  @@map("inventory_item_observed_attribute_values")
+}
+
+// =============================================================================
+// Storage Module
+// =============================================================================
+
+model Location {
+  id           String   @id @default(uuid())
+  code         String   @unique
+  name         String
+  description  String?
+  parentId     String?  @map("parent_id")
+  locationType String   @map("location_type") // "zone" | "area" | "shelf" | "bin" | "room"
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  parent              Location?            @relation("LocationTree", fields: [parentId], references: [id])
+  children            Location[]           @relation("LocationTree")
+  inventoryItems      InventoryItem[]
+  locationAssignments LocationAssignment[]
+
+  @@map("locations")
+}
+
+model LocationAssignment {
+  id                  String    @id @default(uuid())
+  inventoryItemId     String    @map("inventory_item_id")
+  locationId          String    @map("location_id")
+  assignedAt          DateTime  @map("assigned_at")
+  assignedByActorType String?   @map("assigned_by_actor_type")
+  assignedByActorId   String?   @map("assigned_by_actor_id")
+  releasedAt          DateTime? @map("released_at")
+  releasedByActorType String?   @map("released_by_actor_type")
+  releasedByActorId   String?   @map("released_by_actor_id")
+  isCurrentAssignment Boolean   @default(true) @map("is_current_assignment")
+  notes               String?
+  createdAt           DateTime  @default(now()) @map("created_at")
+
+  inventoryItem InventoryItem @relation(fields: [inventoryItemId], references: [id], onDelete: Cascade)
+  location      Location      @relation(fields: [locationId], references: [id])
+
+  @@index([inventoryItemId, isCurrentAssignment])
+  @@index([locationId, isCurrentAssignment])
+  @@map("location_assignments")
+}
+
+model LifecycleStatusDefinition {
+  id          String   @id @default(uuid())
+  code        String   @unique
+  name        String
+  description String?
+  isTerminal  Boolean  @default(false) @map("is_terminal")
+  sortOrder   Int      @default(0) @map("sort_order")
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@map("lifecycle_status_definitions")
+}
+
+model SaleStatusDefinition {
+  id          String   @id @default(uuid())
+  code        String   @unique
+  name        String
+  description String?
+  sortOrder   Int      @default(0) @map("sort_order")
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@map("sale_status_definitions")
+}
+
+model StatusChangeEvent {
+  id                 String   @id @default(uuid())
+  inventoryItemId    String   @map("inventory_item_id")
+  statusTrack        String   @map("status_track") // "lifecycle" | "sale"
+  fromCode           String?  @map("from_code")
+  toCode             String   @map("to_code")
+  changedByActorType String?  @map("changed_by_actor_type")
+  changedByActorId   String?  @map("changed_by_actor_id")
+  reason             String?
+  metadata           Json?
+  changedAt          DateTime @map("changed_at")
+  createdAt          DateTime @default(now()) @map("created_at")
+
+  inventoryItem InventoryItem @relation(fields: [inventoryItemId], references: [id], onDelete: Cascade)
+
+  @@index([inventoryItemId, statusTrack])
+  @@map("status_change_events")
+}
+
+model Reservation {
+  id                  String    @id @default(uuid())
+  inventoryItemId     String    @map("inventory_item_id")
+  reservedForContact  String?   @map("reserved_for_contact")
+  reservedByActorType String?   @map("reserved_by_actor_type")
+  reservedByActorId   String?   @map("reserved_by_actor_id")
+  reservedAt          DateTime  @map("reserved_at")
+  expiresAt           DateTime? @map("expires_at")
+  releasedAt          DateTime? @map("released_at")
+  notes               String?
+  isActive            Boolean   @default(true) @map("is_active")
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+
+  inventoryItem InventoryItem @relation(fields: [inventoryItemId], references: [id], onDelete: Cascade)
+
+  @@index([inventoryItemId, isActive])
+  @@index([inventoryItemId, reservedAt])
+  @@index([expiresAt, isActive])
+  @@map("reservations")
+}
+
+model Valuation {
+  id                String   @id @default(uuid())
+  inventoryItemId   String   @map("inventory_item_id")
+  valuationMethod   String   @map("valuation_method") // "cost" | "market" | "manual"
+  amount            Decimal  @db.Decimal(10, 2)
+  currency          String
+  valuedAt          DateTime @map("valued_at")
+  valuedByActorType String?  @map("valued_by_actor_type")
+  valuedByActorId   String?  @map("valued_by_actor_id")
+  notes             String?
+  isLatest          Boolean  @default(false) @map("is_latest")
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  inventoryItem InventoryItem @relation(fields: [inventoryItemId], references: [id], onDelete: Cascade)
+
+  @@index([inventoryItemId, isLatest])
+  @@map("valuations")
+}
+
+// =============================================================================
+// Processing Module
+// =============================================================================
+
+model InspectionRecord {
+  id                   String    @id @default(uuid())
+  inventoryItemId      String    @map("inventory_item_id")
+  grade                String?
+  notes                String?
+  result               Json?
+  performedAt          DateTime? @map("performed_at")
+  performedByActorType String?   @map("performed_by_actor_type")
+  performedByActorId   String?   @map("performed_by_actor_id")
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @updatedAt @map("updated_at")
+
+  inventoryItem InventoryItem @relation(fields: [inventoryItemId], references: [id], onDelete: Cascade)
+
+  @@index([inventoryItemId])
+  @@map("inspection_records")
+}
+
+model TestRecord {
+  id                   String    @id @default(uuid())
+  inventoryItemId      String    @map("inventory_item_id")
+  testType             String    @map("test_type")
+  passed               Boolean?
+  details              Json?
+  performedAt          DateTime? @map("performed_at")
+  performedByActorType String?   @map("performed_by_actor_type")
+  performedByActorId   String?   @map("performed_by_actor_id")
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @updatedAt @map("updated_at")
+
+  inventoryItem InventoryItem @relation(fields: [inventoryItemId], references: [id], onDelete: Cascade)
+
+  @@index([inventoryItemId])
+  @@map("test_records")
+}
+
+model IssueRecord {
+  id                 String   @id @default(uuid())
+  inventoryItemId    String   @map("inventory_item_id")
+  severity           String   // "low" | "medium" | "high" | "critical"
+  description        String
+  status             String   @default("open") // "open" | "in_progress" | "resolved" | "wont_fix"
+  resolution         String?
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+  createdByActorType String?  @map("created_by_actor_type")
+  createdByActorId   String?  @map("created_by_actor_id")
+
+  inventoryItem InventoryItem @relation(fields: [inventoryItemId], references: [id], onDelete: Cascade)
+
+  @@index([inventoryItemId])
+  @@map("issue_records")
+}
+
+model ServiceActionRecord {
+  id                   String    @id @default(uuid())
+  inventoryItemId      String    @map("inventory_item_id")
+  actionType           String    @map("action_type") // "repair" | "cleaning" | "firmware_update" | "reconfiguration" | "other"
+  description          String
+  outcome              String?
+  cost                 Decimal?  @db.Decimal(10, 2)
+  currency             String?
+  performedAt          DateTime? @map("performed_at")
+  performedByActorType String?   @map("performed_by_actor_type")
+  performedByActorId   String?   @map("performed_by_actor_id")
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @updatedAt @map("updated_at")
+
+  inventoryItem InventoryItem @relation(fields: [inventoryItemId], references: [id], onDelete: Cascade)
+
+  @@index([inventoryItemId])
+  @@map("service_action_records")
+}
+
+model DisassemblyRecord {
+  id                   String    @id @default(uuid())
+  inventoryItemId      String    @map("inventory_item_id")
+  notes                String?
+  performedAt          DateTime? @map("performed_at")
+  performedByActorType String?   @map("performed_by_actor_type")
+  performedByActorId   String?   @map("performed_by_actor_id")
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @updatedAt @map("updated_at")
+
+  inventoryItem InventoryItem      @relation("DisassemblySource", fields: [inventoryItemId], references: [id], onDelete: Cascade)
+  outputs       DisassemblyOutput[]
+
+  @@index([inventoryItemId])
+  @@map("disassembly_records")
+}
+
+model DisassemblyOutput {
+  id                    String   @id @default(uuid())
+  disassemblyRecordId   String   @map("disassembly_record_id")
+  outputInventoryItemId String   @map("output_inventory_item_id")
+  quantity              Int      @default(1)
+  notes                 String?
+  createdAt             DateTime @default(now()) @map("created_at")
+
+  disassemblyRecord   DisassemblyRecord @relation(fields: [disassemblyRecordId], references: [id], onDelete: Cascade)
+  outputInventoryItem InventoryItem     @relation("DisassemblyProduct", fields: [outputInventoryItemId], references: [id])
+
+  @@map("disassembly_outputs")
+}
+
+model CompositionRelation {
+  id           String   @id @default(uuid())
+  parentItemId String   @map("parent_item_id")
+  childItemId  String   @map("child_item_id")
+  relationType String   @default("component") @map("relation_type") // "component" | "assembly" | "kit"
+  notes        String?
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  parentItem InventoryItem @relation("CompositionParent", fields: [parentItemId], references: [id], onDelete: Cascade)
+  childItem  InventoryItem @relation("CompositionChild", fields: [childItemId], references: [id], onDelete: Cascade)
+
+  @@unique([parentItemId, childItemId])
+  @@map("composition_relations")
+}
+
+// =============================================================================
+// Media Module
+// =============================================================================
+
+enum MediaAssetStatus {
+  PENDING  // upload in progress
+  READY    // processed and available
+  FAILED   // processing failed
+  DELETED  // soft-deleted
+}
+
+model MediaAsset {
+  id               String           @id @default(uuid())
+  filename         String
+  originalFilename String           @map("original_filename")
+  mimeType         String           @map("mime_type")
+  sizeBytes        Int              @map("size_bytes")
+  storageKey       String           @unique @map("storage_key")
+  storageBucket    String           @map("storage_bucket")
+  status           MediaAssetStatus @default(PENDING)
+  width            Int?
+  height           Int?
+  createdAt        DateTime         @default(now()) @map("created_at")
+  updatedAt        DateTime         @updatedAt @map("updated_at")
+
+  attachments MediaAttachment[]
+
+  @@map("media_assets")
+}
+
+model MediaAttachment {
+  id                  String   @id @default(uuid())
+  mediaAssetId        String   @map("media_asset_id")
+  // Polymorphic association — owner_type + owner_id
+  // owner_type: "inventory_item" | "product_variant" | "product_family"
+  ownerType           String   @map("owner_type")
+  ownerId             String   @map("owner_id")
+  role                String   @default("attachment") // "primary" | "thumbnail" | "attachment"
+  caption             String?
+  sortOrder           Int      @default(0) @map("sort_order")
+  isPrimary           Boolean  @default(false) @map("is_primary")
+  visibility          String   @default("private") // "public" | "private"
+  attachedAt          DateTime @default(now()) @map("attached_at")
+  attachedByActorType String?  @map("attached_by_actor_type")
+  attachedByActorId   String?  @map("attached_by_actor_id")
+
+  mediaAsset MediaAsset @relation(fields: [mediaAssetId], references: [id], onDelete: Cascade)
+
+  @@index([ownerType, ownerId])
+  @@map("media_attachments")
+}
+
+// =============================================================================
+// Audit Module
+// =============================================================================
+
+model AuditEvent {
+  id            String   @id @default(uuid())
+  action        String   // e.g. "inventory_item.status_changed"
+  entityType    String   @map("entity_type")
+  entityId      String   @map("entity_id")
+  changes       Json?    // before/after diff
+  metadata      Json?    // additional context
+  requestId     String?  @map("request_id")
+  correlationId String?  @map("correlation_id")
+  actorType     String?  @map("actor_type")
+  actorId       String?  @map("actor_id")
+  actorDisplay  String?  @map("actor_display")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@index([entityType, entityId])
+  @@index([actorType, actorId])
+  @@index([createdAt])
+  @@map("audit_events")
+}

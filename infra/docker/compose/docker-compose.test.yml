@@ -1,0 +1,41 @@
+# =============================================================================
+# Test environment — isolated, ephemeral
+#
+# Used in CI and for local integration/e2e tests.
+# Uses in-memory volumes (not persisted between runs).
+#
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.test.yml up --abort-on-container-exit
+# =============================================================================
+
+services:
+  api:
+    build:
+      target: development
+    environment:
+      APP_ENV: test
+      NODE_ENV: test
+      DATABASE_URL: postgresql://test_user:test_pass@db:5432/inventory_test
+      JWT_SECRET: test-secret-do-not-use-in-production-min-32-chars
+      JWT_REFRESH_SECRET: test-refresh-secret-do-not-use-in-production-32c
+      STORAGE_ACCESS_KEY: test-access
+      STORAGE_SECRET_KEY: test-secret-key-change-me
+      STORAGE_ENDPOINT: http://storage:9000
+      DB_PASSWORD: test_pass
+    command: >
+      sh -c "
+        pnpm exec prisma migrate deploy &&
+        pnpm test:e2e
+      "
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    environment:
+      POSTGRES_DB: inventory_test
+      POSTGRES_USER: test_user
+      POSTGRES_PASSWORD: test_pass
+    volumes: []    # no persistence for test DB
+    tmpfs:
+      - /var/lib/postgresql/data

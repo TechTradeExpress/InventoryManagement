@@ -1,0 +1,11 @@
+{
+  "name": "@inventory/shared-types",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Common TypeScript utility types shared across packages",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "devDependencies": {
+    "typescript": "^5.4.3"
+  }
+}

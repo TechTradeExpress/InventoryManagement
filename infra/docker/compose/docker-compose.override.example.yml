@@ -1,0 +1,27 @@
+# =============================================================================
+# Docker Compose local override example
+#
+# Copy to docker-compose.override.yml (git-ignored) to customize your local env.
+# This file will be picked up automatically by `docker compose up`.
+# =============================================================================
+
+# Example: expose database port to host for direct DB access with a GUI tool
+# services:
+#   db:
+#     ports:
+#       - "5432:5432"
+
+# Example: change API port
+# services:
+#   api:
+#     ports:
+#       - "4000:3000"
+
+# Example: add a database admin UI (Adminer)
+# services:
+#   adminer:
+#     image: adminer:latest
+#     ports:
+#       - "8080:8080"
+#     networks:
+#       - inventory-network
